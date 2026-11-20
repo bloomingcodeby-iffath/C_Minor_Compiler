@@ -1,0 +1,84 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MAIN = ROOT / "src" / "main.py"
+
+
+class TestCLI(unittest.TestCase):
+
+    def run_cli(self, source, *arguments):
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            suffix=".cm",
+            encoding="utf-8",
+            delete=False,
+        ) as file:
+            file.write(source)
+            source_path = file.name
+
+        try:
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(ROOT / "src")
+
+            return subprocess.run(
+                [sys.executable, str(MAIN), source_path, *arguments],
+                capture_output=True,
+                text=True,
+                cwd=ROOT,
+                env=env,
+            )
+        finally:
+            os.unlink(source_path)
+
+    def test_valid_program_check(self):
+        result = self.run_cli(
+            "int main(void) { return 10; }",
+            "--check",
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Compilation check successful.", result.stdout)
+
+    def test_dump_symbols(self):
+        result = self.run_cli(
+            "int main(void) { int x = 5; return x; }",
+            "--dump-symbols",
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("function: int main()", result.stdout)
+        self.assertIn("variable: int x", result.stdout)
+
+    def test_check_and_dump_symbols(self):
+        result = self.run_cli(
+            "int main(void) { return 5; }",
+            "--check",
+            "--dump-symbols",
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Compilation check successful.", result.stdout)
+        self.assertIn("SYMBOL TABLE", result.stdout)
+
+    def test_semantic_error(self):
+        result = self.run_cli(
+            "int main(void) { return unknown; }",
+            "--check",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Undeclared variable", result.stderr)
+
+    def test_syntax_error(self):
+        result = self.run_cli(
+            "int main(void) { return 10 }",
+            "--check",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Compilation failed:", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
