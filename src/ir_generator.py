@@ -2,6 +2,11 @@ from ast_nodes import (
     Block,
     VarDecl,
     ExprStmt,
+    IfStmt,
+    WhileStmt,
+    ForStmt,
+    BreakStmt,
+    ContinueStmt,
     ReturnStmt,
     IntegerLiteral,
     Variable,
@@ -41,6 +46,8 @@ class IRGenerator:
         self.symbol_names = {}
         self.temp_counter = 0
         self.variable_counter = 0
+        self.label_counter = 0
+        self.loop_stack = []
 
     def new_temp(self):
         name = f"%t{self.temp_counter}"
@@ -52,6 +59,16 @@ class IRGenerator:
         self.variable_counter += 1
         return name
 
+    def new_label(self, prefix):
+        name = f"{prefix}_{self.label_counter}"
+        self.label_counter += 1
+        return name
+
+    def create_block(self, prefix):
+        block = BasicBlock(self.new_label(prefix))
+        self.current_function.add_block(block)
+        return block
+
     def emit(self, opcode, result=None, operands=None, node=None):
         instruction = IRInstruction(
             opcode=opcode,
@@ -60,7 +77,6 @@ class IRGenerator:
             line=getattr(node, "line", None),
             column=getattr(node, "column", None),
         )
-
         self.current_block.add_instruction(instruction)
         return instruction
 
@@ -71,14 +87,16 @@ class IRGenerator:
             line=getattr(node, "line", None),
             column=getattr(node, "column", None),
         )
-
         self.current_block.set_terminator(instruction)
+
+    def jump(self, target):
+        self.terminate("jump", [target.label])
 
     def get_symbol_name(self, symbol, node):
         if symbol is None:
             raise IRGenerationError(
-                f"Missing resolved symbol at "
-                f"line {getattr(node, 'line', '?')}"
+                f"Missing resolved symbol at line "
+                f"{getattr(node, 'line', '?')}"
             )
 
         key = id(symbol)
@@ -94,7 +112,6 @@ class IRGenerator:
         self.module = IRModule()
 
         for declaration in program.declarations:
-            # Function prototypes do not generate function bodies.
             if declaration.body is None:
                 continue
 
@@ -105,7 +122,9 @@ class IRGenerator:
     def generate_function(self, declaration):
         self.temp_counter = 0
         self.variable_counter = 0
+        self.label_counter = 0
         self.symbol_names = {}
+        self.loop_stack = []
 
         parameters = []
 
@@ -137,10 +156,282 @@ class IRGenerator:
 
         self.module.add_function(function)
 
+    def generate_condition(self, expression, true_block, false_block):
+        """
+        Generate control flow for a condition.
+        Supports short-circuit evaluation for && and ||.
+        """
+
+        # A && B:
+        # If A is false, skip B.
+        if (
+            isinstance(expression, BinaryExpr)
+            and expression.operator == "&&"
+        ):
+            right_block = self.create_block("and_rhs")
+
+            self.generate_condition(
+                expression.left,
+                right_block,
+                false_block,
+            )
+
+            self.current_block = right_block
+
+            self.generate_condition(
+                expression.right,
+                true_block,
+                false_block,
+            )
+            return
+
+        # A || B:
+        # If A is true, skip B.
+        if (
+            isinstance(expression, BinaryExpr)
+            and expression.operator == "||"
+        ):
+            right_block = self.create_block("or_rhs")
+
+            self.generate_condition(
+                expression.left,
+                true_block,
+                right_block,
+            )
+
+            self.current_block = right_block
+
+            self.generate_condition(
+                expression.right,
+                true_block,
+                false_block,
+            )
+            return
+
+        # !A: reverse the true and false destinations.
+        if (
+            isinstance(expression, UnaryExpr)
+            and expression.operator == "!"
+        ):
+            self.generate_condition(
+                expression.operand,
+                false_block,
+                true_block,
+            )
+            return
+
+        # Normal condition.
+        value = self.generate_expression(expression)
+
+        self.terminate(
+            "br_if",
+            [value, true_block.label, false_block.label],
+            expression,
+        )
+
+    def generate_logical_value(self, expression):
+        """
+        Convert a logical expression into an integer:
+        true = 1, false = 0.
+        """
+
+        true_block = self.create_block("logic_true")
+        false_block = self.create_block("logic_false")
+        merge_block = self.create_block("logic_end")
+
+        result = self.new_variable()
+
+        self.generate_condition(
+            expression,
+            true_block,
+            false_block,
+        )
+
+        self.current_block = true_block
+
+        self.emit(
+            "const",
+            result=result,
+            operands=[1],
+            node=expression,
+        )
+        self.jump(merge_block)
+
+        self.current_block = false_block
+
+        self.emit(
+            "const",
+            result=result,
+            operands=[0],
+            node=expression,
+        )
+        self.jump(merge_block)
+
+        self.current_block = merge_block
+
+        return result
+
+
+    def generate_if(self, statement):
+        then_block = self.create_block("if_then")
+
+        # If there is no else branch.
+        if statement.else_branch is None:
+            merge_block = self.create_block("if_end")
+
+            self.generate_condition(
+                statement.condition,
+                then_block,
+                merge_block,
+            )
+
+            self.current_block = then_block
+            self.generate_statement(statement.then_branch)
+
+            if (
+                self.current_block is not None
+                and self.current_block.terminator is None
+            ):
+                self.jump(merge_block)
+
+            self.current_block = merge_block
+            return
+
+        # If an else branch exists.
+        else_block = self.create_block("if_else")
+
+        self.generate_condition(
+            statement.condition,
+            then_block,
+            else_block,
+        )
+
+        self.current_block = then_block
+        self.generate_statement(statement.then_branch)
+
+        then_falls_through = (
+            self.current_block is not None
+            and self.current_block.terminator is None
+        )
+
+        merge_block = None
+
+        if then_falls_through:
+            merge_block = self.create_block("if_end")
+            self.jump(merge_block)
+
+        self.current_block = else_block
+        self.generate_statement(statement.else_branch)
+
+        else_falls_through = (
+            self.current_block is not None
+            and self.current_block.terminator is None
+        )
+
+        if else_falls_through:
+            if merge_block is None:
+                merge_block = self.create_block("if_end")
+
+            self.jump(merge_block)
+
+        self.current_block = merge_block
+
+
+    def generate_while(self, statement):
+        condition_block = self.create_block("while_condition")
+        body_block = self.create_block("while_body")
+        end_block = self.create_block("while_end")
+
+        self.jump(condition_block)
+
+        # Evaluate condition on every iteration.
+        self.current_block = condition_block
+        self.generate_condition(
+            statement.condition,
+            body_block,
+            end_block,
+        )
+
+        # break -> end, continue -> condition.
+        self.loop_stack.append((end_block, condition_block))
+
+        self.current_block = body_block
+        self.generate_statement(statement.body)
+
+        self.loop_stack.pop()
+
+        if (
+            self.current_block is not None
+            and self.current_block.terminator is None
+        ):
+            self.jump(condition_block)
+
+        self.current_block = end_block
+
+    def generate_for(self, statement):
+        # Execute initializer once.
+        if statement.initializer is not None:
+            self.generate_statement(statement.initializer)
+
+        condition_block = self.create_block("for_condition")
+        body_block = self.create_block("for_body")
+        update_block = self.create_block("for_update")
+        end_block = self.create_block("for_end")
+
+        self.jump(condition_block)
+
+        # Empty condition means true.
+        self.current_block = condition_block
+
+        if statement.condition is None:
+            self.jump(body_block)
+        else:
+            self.generate_condition(
+                    statement.condition,
+                    body_block,
+                    end_block,
+            )
+
+        # break -> end, continue -> update.
+        self.loop_stack.append((end_block, update_block))
+
+        self.current_block = body_block
+        self.generate_statement(statement.body)
+
+        self.loop_stack.pop()
+
+        if (
+            self.current_block is not None
+            and self.current_block.terminator is None
+        ):
+            self.jump(update_block)
+
+        # Update executes after normal body completion or continue.
+        self.current_block = update_block
+
+        if statement.update is not None:
+            self.generate_expression(statement.update)
+
+        if self.current_block.terminator is None:
+            self.jump(condition_block)
+
+        self.current_block = end_block
+
     def generate_statement(self, statement):
+        if self.current_block is None:
+            return
+
+        if self.current_block.terminator is not None:
+            return
 
         if isinstance(statement, Block):
             for child in statement.statements:
+                if self.current_block is None:
+                    break
+
+                if self.current_block.terminator is not None:
+                    break
+
                 self.generate_statement(child)
 
         elif isinstance(statement, VarDecl):
@@ -168,6 +459,29 @@ class IRGenerator:
             if statement.expression is not None:
                 self.generate_expression(statement.expression)
 
+        elif isinstance(statement, IfStmt):
+            self.generate_if(statement)
+
+        elif isinstance(statement, WhileStmt):
+            self.generate_while(statement)
+
+        elif isinstance(statement, ForStmt):
+            self.generate_for(statement)
+
+        elif isinstance(statement, BreakStmt):
+            if not self.loop_stack:
+                raise IRGenerationError("'break' outside a loop")
+
+            break_target, _ = self.loop_stack[-1]
+            self.jump(break_target)
+
+        elif isinstance(statement, ContinueStmt):
+            if not self.loop_stack:
+                raise IRGenerationError("'continue' outside a loop")
+
+            _, continue_target = self.loop_stack[-1]
+            self.jump(continue_target)
+
         elif isinstance(statement, ReturnStmt):
             if statement.expression is None:
                 self.terminate("ret", node=statement)
@@ -180,8 +494,8 @@ class IRGenerator:
                 f"Unsupported statement: {type(statement).__name__}"
             )
 
+   
     def generate_expression(self, expression):
-
         if isinstance(expression, IntegerLiteral):
             result = self.new_temp()
 
@@ -195,20 +509,25 @@ class IRGenerator:
             return result
 
         if isinstance(expression, Variable):
-            symbol = expression.resolved_symbol
-            return self.get_symbol_name(symbol, expression)
+            return self.get_symbol_name(
+                expression.resolved_symbol,
+                expression,
+            )
 
         if isinstance(expression, BinaryExpr):
             operator = expression.operator
 
+            # Logical operators need short-circuit control flow.
+            if operator in ("&&", "||"):
+                return self.generate_logical_value(expression)
+
             if operator not in self.BINARY_OPERATORS:
                 raise IRGenerationError(
-                    f"Operator '{operator}' requires control-flow lowering"
+                    f"Unsupported binary operator: {operator}"
                 )
 
             left = self.generate_expression(expression.left)
             right = self.generate_expression(expression.right)
-
             result = self.new_temp()
 
             self.emit(
@@ -307,6 +626,7 @@ class IRGenerator:
         raise IRGenerationError(
             f"Unsupported expression: {type(expression).__name__}"
         )
+
 
 
 def generate_ir(program):
