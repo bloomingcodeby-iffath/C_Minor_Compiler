@@ -5,7 +5,7 @@ from pathlib import Path
 from lexer import tokenize, LexerError
 from parser import parse, ParserError
 from semantic import analyze, SemanticError
-
+from ir_generator import generate_ir
 
 def create_argument_parser():
     parser = argparse.ArgumentParser(
@@ -31,6 +31,11 @@ def create_argument_parser():
         help="Display the semantic symbol table",
     )
 
+    parser.add_argument(
+        "--dump-ir",
+        action="store_true",
+        help="Display the generated intermediate representation",
+    )
     return parser
 
 
@@ -53,9 +58,10 @@ def main():
     argument_parser = create_argument_parser()
     args = argument_parser.parse_args()
 
-    if not args.check and not args.dump_symbols:
+    if not args.check and not args.dump_symbols and not args.dump_ir:
         argument_parser.error(
-            "Specify at least one action: --check or --dump-symbols"
+            "Specify at least one action: "
+            "--check, --dump-symbols or --dump-ir"
         )
 
     if not args.source.is_file():
@@ -67,6 +73,11 @@ def main():
 
     try:
         symbol_table = compile_frontend(args.source)
+        if args.dump_ir:
+            source = args.source.read_text(encoding="utf-8")
+            ast = parse(tokenize(source))
+            ir_module = generate_ir(ast)
+            print(ir_module.format())
 
         if args.check:
             print("Compilation check successful.")

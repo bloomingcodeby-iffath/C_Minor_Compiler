@@ -53,6 +53,18 @@ class TestCLI(unittest.TestCase):
         self.assertIn("function: int main()", result.stdout)
         self.assertIn("variable: int x", result.stdout)
 
+
+    def test_dump_ir(self):
+        result = self.run_cli(
+            "int main(void) { return 10; }",
+            "--dump-ir",
+        )
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("function int main()", result.stdout)
+        self.assertIn("ret", result.stdout)
+
+
     def test_check_and_dump_symbols(self):
         result = self.run_cli(
             "int main(void) { return 5; }",
