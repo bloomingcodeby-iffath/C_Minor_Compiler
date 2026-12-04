@@ -95,9 +95,59 @@ class TestLexer(unittest.TestCase):
         with self.assertRaises(LexerError):
             tokenize("/* unfinished comment")
 
+
+    def test_4000_tokens_accepted(self):
+        tokens = tokenize(" ".join(["x"] * 4000))
+        self.assertEqual(len(tokens) - 1, 4000)
+
+    def test_4001_tokens_rejected(self):
+        with self.assertRaisesRegex(LexerError, "LIMIT_ERROR.*4000"):
+            tokenize(" ".join(["x"] * 4001))
+
     def test_eof_token(self):
         tokens = tokenize("int")
         self.assertEqual(tokens[-1].type, TokenType.EOF)
+
+
+    def test_hash_preprocessor_directive_rejected(self):
+        with self.assertRaisesRegex(
+            LexerError, "UNSUPPORTED_PREPROCESSING_DIRECTIVE"
+        ):
+            tokenize("#include <stdio.h>")
+
+    def test_percent_colon_directive_rejected(self):
+        with self.assertRaisesRegex(
+            LexerError, "UNSUPPORTED_PREPROCESSING_DIRECTIVE"
+        ):
+            tokenize("%:define VALUE 10")
+
+    def test_directive_after_whitespace_and_comment_rejected(self):
+        with self.assertRaisesRegex(
+            LexerError, "UNSUPPORTED_PREPROCESSING_DIRECTIVE"
+        ):
+            tokenize("  /* comment */ #define VALUE 10")
+
+    def test_line_splicing_lf_rejected(self):
+        source = "int main(void) {" + chr(92) + "\nreturn 0; }"
+        with self.assertRaisesRegex(
+            LexerError, "UNSUPPORTED_LINE_SPLICING"
+        ):
+            tokenize(source)
+
+    def test_line_splicing_crlf_rejected(self):
+        source = "int main(void) {" + chr(92) + "\r\nreturn 0; }"
+        with self.assertRaisesRegex(
+            LexerError, "UNSUPPORTED_LINE_SPLICING"
+        ):
+            tokenize(source)
+
+    def test_non_ascii_character_rejected(self):
+        with self.assertRaisesRegex(LexerError, "Unexpected character"):
+            tokenize("int café;")
+
+    def test_hash_after_code_is_not_a_directive(self):
+        with self.assertRaisesRegex(LexerError, "Unexpected character"):
+            tokenize("int x; #define VALUE 10")
 
 
 if __name__ == "__main__":

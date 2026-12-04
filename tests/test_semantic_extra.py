@@ -86,6 +86,53 @@ class TestSemanticExtra(unittest.TestCase):
         """
         check(source)
 
+    def test_function_call_without_prior_declaration_is_rejected(self):
+        source = """
+        int main(void) {
+            return later();
+        }
+
+        int later(void) {
+            return 0;
+        }
+        """
+        with self.assertRaisesRegex(SemanticError, "declared before use"):
+            check(source)
+
+    def test_recursive_function_call_is_valid(self):
+        source = """
+        int factorial(int n) {
+            if (n <= 1) return 1;
+            return n * factorial(n - 1);
+        }
+
+        int main(void) {
+            return factorial(5);
+        }
+        """
+        check(source)
+
+    def test_mutual_recursion_with_prior_prototypes_is_valid(self):
+        source = """
+        int even(int n);
+        int odd(int n);
+
+        int even(int n) {
+            if (n == 0) return 1;
+            return odd(n - 1);
+        }
+
+        int odd(int n) {
+            if (n == 0) return 0;
+            return even(n - 1);
+        }
+
+        int main(void) {
+            return even(4);
+        }
+        """
+        check(source)
+
     def test_break_outside_loop(self):
         source = """
         int main(void) {

@@ -1,6 +1,7 @@
 import argparse
 import importlib.metadata
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -158,8 +159,26 @@ def format_ast(program):
     return "\n".join(lines)
 
 
+def validate_source_limits(source):
+    source_size = len(source.encode("utf-8"))
+
+    if source_size > 32 * 1024:
+        raise LexerError(
+            "LIMIT_ERROR: source size exceeds the 32 KiB limit"
+        )
+
+    for line_number, line in enumerate(source.splitlines(), start=1):
+        if len(line) > 2048:
+            raise LexerError(
+                "LIMIT_ERROR: source line "
+                f"{line_number} exceeds 2048 characters"
+            )
+
+
 def compile_frontend(source_path):
     source = source_path.read_text(encoding="utf-8")
+
+    validate_source_limits(source)
 
     # Stage 1: Lexical Analysis
     tokens = tokenize(source)
@@ -244,19 +263,88 @@ def display_capabilities(backend):
     print("Optional language extensions: None")
 
     print("Resource limits (SRS NFR-002):")
-    print("  Source size: 32 KiB (enforcement not verified)")
-    print("  Token count: 4000 (enforcement not verified)")
-    print("  Block nesting: 16 levels (enforcement not verified)")
-    print("  Expression nesting: 16 levels (enforcement not verified)")
-    print("  User-defined functions: 32 (enforcement not verified)")
+    print("  Source size: 32 KiB (enforced)")
+    print("  Token count: 4000 (enforced)")
+    print("  Block nesting: 16 levels (enforced)")
+    print("  Expression nesting: 16 levels (enforced)")
+    print("  User-defined functions: 32 (enforced)")
     print("  Parameters per function: 6 (enforced)")
-    print("  Local declarations per block: 64 (enforcement not verified)")
-    print("  Source line length: 2048 characters (enforcement not verified)")
+    print("  Local declarations per block: 64 (enforced)")
+    print("  Source line length: 2048 characters (enforced)")
+
+
+
+def format_diagnostic(error, source_path, category):
+    """Format compiler errors with stable diagnostic metadata."""
+    message = str(error)
+    location = re.search(
+        r"line (\d+), column (\d+)",
+        message,
+        re.IGNORECASE,
+    )
+
+    if category == "SEMANTIC_ERROR":
+        lower = message.lower()
+        if any(word in lower for word in ("undeclared", "not declared", "undefined")):
+            category = "NAME_ERROR"
+        elif any(word in lower for word in (
+            "argument", "parameter", "function call", "called",
+            "declared before use",
+        )):
+            category = "CALL_ERROR"
+        elif "return" in lower:
+            category = "RETURN_ERROR"
+        elif any(word in lower for word in ("break", "continue", "loop")):
+            category = "CONTROL_FLOW_ERROR"
+        elif any(word in lower for word in ("requires an int", "type", "void")):
+            category = "TYPE_ERROR"
+        else:
+            category = "SEMANTIC_ERROR"
+
+    if message.startswith("UNSUPPORTED_PREPROCESSING_DIRECTIVE"):
+        category = "UNSUPPORTED_PREPROCESSING_DIRECTIVE"
+    elif message.startswith("UNSUPPORTED_LINE_SPLICING"):
+        category = "UNSUPPORTED_LINE_SPLICING"
+    elif message.startswith("LIMIT_ERROR"):
+        category = "LIMIT_ERROR"
+
+    fields = [
+        f"code={category}",
+        "severity=error",
+        f"file={source_path}",
+    ]
+
+    if location:
+        fields.extend([
+            f"line={location.group(1)}",
+            f"column={location.group(2)}",
+        ])
+    if location:
+        message = re.sub(
+            r" at line \d+, column \d+$",
+            "",
+            message,
+            flags=re.IGNORECASE,
+        )
+    return f"ERROR [{', '.join(fields)}]: {message}"
 
 
 def main():
     argument_parser = create_argument_parser()
     args = argument_parser.parse_args()
+
+    dump_requested = any((
+        args.dump_tokens,
+        args.dump_ast,
+        args.dump_symbols,
+        args.dump_ir,
+        args.emit_backend_ir,
+    ))
+
+    if args.check and dump_requested:
+        argument_parser.error(
+            "--check cannot be combined with dump or backend-IR output options"
+        )
 
     if args.capabilities:
         display_capabilities(args.backend)
@@ -324,16 +412,44 @@ def main():
 
         return 0
 
-    except (LexerError, ParserError, SemanticError) as error:
-        print(f"Compilation failed: {error}", file=sys.stderr)
+    except LexerError as error:
+        print(
+            "Compilation failed: "
+            + format_diagnostic(error, args.source, "LEXICAL_ERROR"),
+            file=sys.stderr,
+        )
+        return 1
+
+    except ParserError as error:
+        print(
+            "Compilation failed: "
+            + format_diagnostic(error, args.source, "SYNTAX_ERROR"),
+            file=sys.stderr,
+        )
+        return 1
+
+    except SemanticError as error:
+        print(
+            "Compilation failed: "
+            + format_diagnostic(error, args.source, "SEMANTIC_ERROR"),
+            file=sys.stderr,
+        )
         return 1
 
     except BackendError as error:
-        print(f"Backend compilation failed: {error}", file=sys.stderr)
+        print(
+            "Backend compilation failed: "
+            + format_diagnostic(error, args.source, "BACKEND_ERROR"),
+            file=sys.stderr,
+        )
         return 1
 
     except (OSError, UnicodeError) as error:
-        print(f"File error: {error}", file=sys.stderr)
+        print(
+            "File error: "
+            + format_diagnostic(error, args.source, "IO_ERROR"),
+            file=sys.stderr,
+        )
         return 1
 
 

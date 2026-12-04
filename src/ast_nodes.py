@@ -2,8 +2,14 @@ from dataclasses import dataclass, field
 
 
 # Base classes
+@dataclass(kw_only=True)
 class ASTNode:
-    pass
+    line: int | None = None
+    column: int | None = None
+    start_offset: int | None = None
+    end_offset: int | None = None
+    end_line: int | None = None
+    end_column: int | None = None
 
 
 class Stmt(ASTNode):
@@ -12,9 +18,6 @@ class Stmt(ASTNode):
 
 @dataclass(kw_only=True)
 class Expr(ASTNode):
-    line: int | None = None
-    column: int | None = None
-
     # Semantic analysis annotations
     inferred_type: str | None = None
     is_lvalue: bool = False
@@ -31,8 +34,6 @@ class Program(ASTNode):
 class Parameter(ASTNode):
     type_name: str
     name: str
-    line: int | None = None
-    column: int | None = None
 
 
 @dataclass
@@ -41,8 +42,6 @@ class FunctionDecl(ASTNode):
     name: str
     parameters: list[Parameter] = field(default_factory=list)
     body: "Block | None" = None
-    line: int | None = None
-    column: int | None = None
 
 
 # Statements
@@ -56,8 +55,6 @@ class VarDecl(Stmt):
     type_name: str
     name: str
     initializer: Expr | None = None
-    line: int | None = None
-    column: int | None = None
 
 
 @dataclass

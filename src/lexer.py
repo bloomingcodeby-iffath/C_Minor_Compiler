@@ -1,6 +1,9 @@
 from tokens import Token, TokenType
 
 
+MAX_TOKEN_COUNT = 4000
+
+
 KEYWORDS = {
     "int": TokenType.INT,
     "void": TokenType.VOID,
@@ -51,6 +54,7 @@ class Lexer:
         self.index = 0
         self.line = 1
         self.column = 1
+        self.line_has_code = False
 
     def peek(self, offset=0):
         position = self.index + offset
@@ -68,6 +72,7 @@ class Lexer:
         if char == "\n":
             self.line += 1
             self.column = 1
+            self.line_has_code = False
         else:
             self.column += 1
 
@@ -120,7 +125,26 @@ class Lexer:
 
             start_line = self.line
             start_column = self.column
+            start_offset = self.index
             char = self.peek()
+            two_chars = char + self.peek(1)
+
+            if char == "\\" and (
+                self.peek(1) == "\n"
+                or (self.peek(1) == "\r" and self.peek(2) == "\n")
+            ):
+                raise LexerError(
+                    "UNSUPPORTED_LINE_SPLICING: "
+                    f"line splicing at line {start_line}, column {start_column}"
+                )
+
+            if not self.line_has_code and (
+                char == "#" or two_chars == "%:"
+            ):
+                raise LexerError(
+                    "UNSUPPORTED_PREPROCESSING_DIRECTIVE: "
+                    f"directive at line {start_line}, column {start_column}"
+                )
 
             if char.isascii() and (char.isalpha() or char == "_"):
                 identifier = ""
@@ -135,8 +159,12 @@ class Lexer:
                 )
 
                 tokens.append(
-                    Token(token_type, identifier, start_line, start_column)
+                    Token(
+                        token_type, identifier, start_line, start_column,
+                        start_offset, self.index, self.line, self.column
+                    )
                 )
+                self.line_has_code = True
                 continue
 
             if char.isascii() and char.isdigit():
@@ -151,11 +179,14 @@ class Lexer:
                         number,
                         start_line,
                         start_column,
+                        start_offset,
+                        self.index,
+                        self.line,
+                        self.column,
                     )
                 )
+                self.line_has_code = True
                 continue
-
-            two_chars = char + self.peek(1)
 
             if two_chars in TWO_CHARACTER_TOKENS:
                 self.advance()
@@ -167,8 +198,13 @@ class Lexer:
                         two_chars,
                         start_line,
                         start_column,
+                        start_offset,
+                        self.index,
+                        self.line,
+                        self.column,
                     )
                 )
+                self.line_has_code = True
                 continue
 
             if char in ONE_CHARACTER_TOKENS:
@@ -180,8 +216,13 @@ class Lexer:
                         char,
                         start_line,
                         start_column,
+                        start_offset,
+                        self.index,
+                        self.line,
+                        self.column,
                     )
                 )
+                self.line_has_code = True
                 continue
 
             raise LexerError(
@@ -189,8 +230,16 @@ class Lexer:
                 f"column {start_column}"
             )
 
+        if len(tokens) > MAX_TOKEN_COUNT:
+            raise LexerError(
+                "LIMIT_ERROR: token count exceeds the 4000-token limit"
+            )
+
         tokens.append(
-            Token(TokenType.EOF, "", self.line, self.column)
+            Token(
+                TokenType.EOF, "", self.line, self.column,
+                self.index, self.index, self.line, self.column
+            )
         )
 
         return tokens

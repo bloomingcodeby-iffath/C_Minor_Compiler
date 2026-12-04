@@ -160,7 +160,9 @@ def compile_to_assembly(program, output_path, llc_path=None):
                 details = result.stderr.strip() or result.stdout.strip()
 
                 raise BackendError(
-                    "LLVM backend failed"
+                    "LLVM backend failed; "
+                    f"command={command!r}; "
+                    f"exit status={result.returncode}"
                     + (f":\n{details}" if details else ".")
                 )
 

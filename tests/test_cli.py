@@ -77,15 +77,25 @@ class TestCLI(unittest.TestCase):
         self.assertIn("ret", result.stdout)
 
 
-    def test_check_and_dump_symbols(self):
-        result = self.run_cli(
-            "int main(void) { return 5; }",
-            "--check",
+    def test_check_and_dump_modes_are_rejected(self):
+        for option in (
+            "--dump-tokens",
+            "--dump-ast",
             "--dump-symbols",
-        )
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("Compilation check successful.", result.stdout)
-        self.assertIn("SYMBOL TABLE", result.stdout)
+            "--dump-ir",
+            "--emit-backend-ir",
+        ):
+            with self.subTest(option=option):
+                result = self.run_cli(
+                    "int main(void) { return 5; }",
+                    "--check",
+                    option,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(
+                    "--check cannot be combined",
+                    result.stderr,
+                )
 
     def test_semantic_error(self):
         result = self.run_cli(
@@ -142,6 +152,26 @@ class TestCLI(unittest.TestCase):
         self.assertIn("ABSTRACT SYNTAX TREE", result.stdout)
 
 
+    def test_source_size_limit_rejected(self):
+        source = "//" + ("x" * (32 * 1024))
+        result = self.run_cli(source, "--check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("LIMIT_ERROR", result.stderr)
+        self.assertIn("32 KiB", result.stderr)
+
+    def test_source_line_length_limit_rejected(self):
+        source = (
+            "int main(void) { return 0; }\n"
+            "//" + ("x" * 2047)
+        )
+        result = self.run_cli(source, "--check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("LIMIT_ERROR", result.stderr)
+        self.assertIn("line 2", result.stderr)
+        self.assertIn("2048 characters", result.stderr)
+
     def test_version_option(self):
         result = self.run_cli_without_source("--version")
 
@@ -167,7 +197,7 @@ class TestCLI(unittest.TestCase):
         self.assertIn("C preprocessing: Disabled", result.stdout)
         self.assertIn("Optional language extensions: None", result.stdout)
         self.assertIn("Parameters per function: 6 (enforced)", result.stdout)
-        self.assertIn("Source size: 32 KiB (enforcement not verified)", result.stdout)
+        self.assertIn("Source size: 32 KiB (enforced)", result.stdout)
 
 
 if __name__ == "__main__":

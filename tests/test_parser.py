@@ -290,5 +290,117 @@ class TestParser(unittest.TestCase):
             """)
 
 
+
+    def test_16_block_levels_accepted(self):
+        source = "int main(void) { " + ("{" * 15) + "return 0;" + ("}" * 15) + "}"
+        parse(tokenize(source))
+
+    def test_17_block_levels_rejected(self):
+        source = "int main(void) { " + ("{" * 16) + "return 0;" + ("}" * 16) + "}"
+        with self.assertRaisesRegex(ParserError, "LIMIT_ERROR.*16-level"):
+            parse(tokenize(source))
+
+    def test_16_parenthesis_levels_accepted(self):
+        source = "int main(void) { return " + ("(" * 16) + "1" + (")" * 16) + "; }"
+        parse_source(source)
+
+    def test_17_parenthesis_levels_rejected(self):
+        source = "int main(void) { return " + ("(" * 17) + "1" + (")" * 17) + "; }"
+        with self.assertRaisesRegex(ParserError, "LIMIT_ERROR.*16-level"):
+            parse_source(source)
+
+    def test_16_unary_levels_accepted(self):
+        source = "int main(void) { return " + ("!" * 16) + "1; }"
+        parse_source(source)
+
+    def test_17_unary_levels_rejected(self):
+        source = "int main(void) { return " + ("!" * 17) + "1; }"
+        with self.assertRaisesRegex(ParserError, "LIMIT_ERROR.*16-level"):
+            parse_source(source)
+
+    def test_16_assignment_levels_accepted(self):
+        names = [f"a{i}" for i in range(17)]
+        declarations = " ".join(f"int {name};" for name in names)
+        expression = " = ".join(names)
+        source = f"int main(void) {{ {declarations} return {expression}; }}"
+        parse_source(source)
+
+    def test_17_assignment_levels_rejected(self):
+        names = [f"a{i}" for i in range(18)]
+        declarations = " ".join(f"int {name};" for name in names)
+        expression = " = ".join(names)
+        source = f"int main(void) {{ {declarations} return {expression}; }}"
+        with self.assertRaisesRegex(ParserError, "LIMIT_ERROR.*16-level"):
+            parse_source(source)
+
+    def test_long_binary_chain_does_not_count_as_nesting(self):
+        expression = " + ".join(["1"] * 100)
+        parse_source(f"int main(void) {{ return {expression}; }}")
+
+
+
+
+    def test_32_user_defined_functions_accepted(self):
+        functions = "\n".join(
+            f"int function{i}(void) {{ return {i}; }}"
+            for i in range(32)
+        )
+        parse_source(functions)
+
+    def test_33_user_defined_functions_rejected(self):
+        functions = "\n".join(
+            f"int function{i}(void) {{ return {i}; }}"
+            for i in range(33)
+        )
+        with self.assertRaisesRegex(ParserError, "LIMIT_ERROR.*32-function"):
+            parse_source(functions)
+
+    def test_function_prototypes_do_not_count_toward_definition_limit(self):
+        prototypes = "\n".join(
+            f"int function{i}(void);"
+            for i in range(10)
+        )
+        definitions = "\n".join(
+            f"int implementation{i}(void) {{ return {i}; }}"
+            for i in range(32)
+        )
+        parse_source(prototypes + "\n" + definitions)
+
+
+    def test_64_local_declarations_in_one_block_accepted(self):
+        declarations = "\n".join(f"int value{i};" for i in range(64))
+        parse_source(f"int main(void) {{ {declarations} return 0; }}")
+
+    def test_65_local_declarations_in_one_block_rejected(self):
+        declarations = "\n".join(f"int value{i};" for i in range(65))
+        source = f"int main(void) {{ {declarations} return 0; }}"
+        with self.assertRaisesRegex(ParserError, "LIMIT_ERROR.*64-declaration"):
+            parse_source(source)
+
+    def test_nested_block_has_independent_local_declaration_limit(self):
+        parent = "\n".join(f"int parent{i};" for i in range(64))
+        nested = "\n".join(f"int child{i};" for i in range(64))
+        source = f"int main(void) {{ {parent} {{ {nested} }} return 0; }}"
+        parse_source(source)
+
+    def test_for_initializer_counts_as_local_declaration(self):
+        declarations = "\n".join(f"int value{i};" for i in range(63))
+        source = (
+            f"int main(void) {{ {declarations} "
+            "for (int index = 0; index < 1; index = index + 1) { } "
+            "return 0; }"
+        )
+        parse_source(source)
+
+    def test_for_initializer_exceeding_local_declaration_limit_rejected(self):
+        declarations = "\n".join(f"int value{i};" for i in range(64))
+        source = (
+            f"int main(void) {{ {declarations} "
+            "for (int index = 0; index < 1; index = index + 1) { } "
+            "return 0; }"
+        )
+        with self.assertRaisesRegex(ParserError, "LIMIT_ERROR.*64-declaration"):
+            parse_source(source)
+
 if __name__ == "__main__":
     unittest.main()

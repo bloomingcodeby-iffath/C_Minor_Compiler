@@ -23,6 +23,7 @@ The compiler performs lexical analysis, syntax analysis, semantic analysis, gene
 13. [Testing](#testing)
 14. [Technologies Used](#technologies-used)
 15. [Repository](#repository)
+16. [Documentation](#documentation)
 
 ---
 
@@ -556,16 +557,15 @@ The automated test suite includes:
 
 At the current development checkpoint:
 
-| Test Category | Tests |
+| Test Category | Verified result |
 |---|---:|
-| Existing compiler tests | 100 |
-| Malformed-input tests | 100 |
-| **Total** | **200** |
+| Complete automated test suite | 233 passed, 5 subtests passed |
+| Malformed-input corpus | 100 distinct cases |
 
 **Latest verified result:**
 
 ```text
-200 passed in 9.15s
+233 passed, 5 subtests passed in 6.76s
 ```
 
 These results represent the current recorded development test run.
@@ -598,3 +598,11 @@ These results represent the current recorded development test run.
 | Code Generation Backend | LLVM |
 | Target Architecture | x86-64 Linux |
 | Project Type | Compiler Construction |
+
+## Documentation
+
+Detailed project documentation is available in the `docs/` directory:
+
+- [Developer Report](docs/developer_report.md) — architecture, compiler stages, source modules, backend design, testing and known verification limitations.
+- [Submission Walkthrough](docs/submission_walkthrough.md) — step-by-step commands for testing, inspecting compiler stages, generating assembly and running the example.
+- [Requirements Traceability Register](docs/requirements_traceability.md) — SRS requirement groups and recorded verification evidence.

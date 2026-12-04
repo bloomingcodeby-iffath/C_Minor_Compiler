@@ -51,6 +51,10 @@ class Token:
     lexeme: str
     line: int
     column: int
+    start_offset: int | None = None
+    end_offset: int | None = None
+    end_line: int | None = None
+    end_column: int | None = None
 
     def __str__(self):
         return (

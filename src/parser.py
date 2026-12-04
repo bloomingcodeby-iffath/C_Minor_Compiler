@@ -21,6 +21,12 @@ from ast_nodes import (
 )
 
 
+MAX_BLOCK_NESTING = 16
+MAX_EXPRESSION_NESTING = 16
+MAX_USER_FUNCTIONS = 32
+MAX_LOCAL_DECLARATIONS = 64
+
+
 class ParserError(Exception):
     pass
 
@@ -30,6 +36,10 @@ class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.position = 0
+        self.block_depth = 0
+        self.expression_depth = 0
+        self.function_count = 0
+        self.local_declaration_counts = []
 
     # ----------------------------------
     # Token navigation
@@ -133,6 +143,14 @@ class Parser:
             )
 
         # Function definition
+        if self.function_count >= MAX_USER_FUNCTIONS:
+            raise ParserError(
+                "LIMIT_ERROR: user-defined function count exceeds "
+                f"the {MAX_USER_FUNCTIONS}-function limit at "
+                f"line {name_token.line}, column {name_token.column}"
+            )
+
+        self.function_count += 1
         body = self.parse_block()
 
         return FunctionDecl(
@@ -190,22 +208,41 @@ class Parser:
     # ----------------------------------
 
     def parse_block(self):
-        self.expect(TokenType.LBRACE)
+        start_token = self.current()
+        if self.block_depth >= MAX_BLOCK_NESTING:
+            token = self.current()
+            raise ParserError(
+                "LIMIT_ERROR: block nesting exceeds the 16-level limit "
+                f"at line {token.line}, column {token.column}"
+            )
 
-        statements = []
+        self.block_depth += 1
+        self.local_declaration_counts.append(0)
 
-        while not self.check(TokenType.RBRACE):
-            if self.check(TokenType.EOF):
-                self.expect(
-                    TokenType.RBRACE,
-                    "Expected '}' before end of file"
-                )
+        try:
+            self.expect(TokenType.LBRACE)
 
-            statements.append(self.parse_statement())
+            statements = []
 
-        self.expect(TokenType.RBRACE)
+            while not self.check(TokenType.RBRACE):
+                if self.check(TokenType.EOF):
+                    self.expect(
+                        TokenType.RBRACE,
+                        "Expected '}' before end of file"
+                    )
 
-        return Block(statements)
+                statements.append(self.parse_statement())
+
+            self.expect(TokenType.RBRACE)
+
+            return Block(
+                statements,
+                line=start_token.line,
+                column=start_token.column,
+            )
+        finally:
+            self.local_declaration_counts.pop()
+            self.block_depth -= 1
 
     def parse_statement(self):
 
@@ -225,14 +262,20 @@ class Parser:
             return self.parse_for_statement()
 
         if self.check(TokenType.BREAK):
-            self.advance()
+            start_token = self.advance()
             self.expect(TokenType.SEMICOLON)
-            return BreakStmt()
+            return BreakStmt(
+                line=start_token.line,
+                column=start_token.column,
+            )
 
         if self.check(TokenType.CONTINUE):
-            self.advance()
+            start_token = self.advance()
             self.expect(TokenType.SEMICOLON)
-            return ContinueStmt()
+            return ContinueStmt(
+                line=start_token.line,
+                column=start_token.column,
+            )
 
         if self.check(TokenType.RETURN):
             return self.parse_return_statement()
@@ -246,6 +289,16 @@ class Parser:
             TokenType.IDENTIFIER,
             "Expected variable name"
         )
+
+        if self.local_declaration_counts:
+            if self.local_declaration_counts[-1] >= MAX_LOCAL_DECLARATIONS:
+                raise ParserError(
+                    "LIMIT_ERROR: local declarations in one block exceed "
+                    f"the {MAX_LOCAL_DECLARATIONS}-declaration limit at "
+                    f"line {name_token.line}, column {name_token.column}"
+                )
+
+            self.local_declaration_counts[-1] += 1
 
         initializer = None
 
@@ -263,7 +316,7 @@ class Parser:
         )
 
     def parse_if_statement(self):
-        self.expect(TokenType.IF)
+        start_token = self.expect(TokenType.IF)
         self.expect(TokenType.LPAREN)
 
         condition = self.parse_expression()
@@ -280,11 +333,13 @@ class Parser:
         return IfStmt(
             condition,
             then_branch,
-            else_branch
+            else_branch,
+            line=start_token.line,
+            column=start_token.column,
         )
 
     def parse_while_statement(self):
-        self.expect(TokenType.WHILE)
+        start_token = self.expect(TokenType.WHILE)
         self.expect(TokenType.LPAREN)
 
         condition = self.parse_expression()
@@ -293,10 +348,15 @@ class Parser:
 
         body = self.parse_statement()
 
-        return WhileStmt(condition, body)
+        return WhileStmt(
+            condition,
+            body,
+            line=start_token.line,
+            column=start_token.column,
+        )
 
     def parse_for_statement(self):
-        self.expect(TokenType.FOR)
+        start_token = self.expect(TokenType.FOR)
         self.expect(TokenType.LPAREN)
 
         # Initializer
@@ -310,7 +370,11 @@ class Parser:
 
             self.expect(TokenType.SEMICOLON)
 
-            initializer = ExprStmt(expression)
+            initializer = ExprStmt(
+                expression,
+                line=expression.line,
+                column=expression.column,
+            )
 
         else:
             self.advance()
@@ -337,11 +401,13 @@ class Parser:
             initializer,
             condition,
             update,
-            body
+            body,
+            line=start_token.line,
+            column=start_token.column,
         )
 
     def parse_return_statement(self):
-        self.expect(TokenType.RETURN)
+        start_token = self.expect(TokenType.RETURN)
 
         expression = None
 
@@ -350,17 +416,44 @@ class Parser:
 
         self.expect(TokenType.SEMICOLON)
 
-        return ReturnStmt(expression)
+        return ReturnStmt(
+            expression,
+            line=start_token.line,
+            column=start_token.column,
+        )
 
     def parse_expression_statement(self):
-        if self.match(TokenType.SEMICOLON):
-            return ExprStmt(None)
+        if self.check(TokenType.SEMICOLON):
+            start_token = self.advance()
+            return ExprStmt(
+                None,
+                line=start_token.line,
+                column=start_token.column,
+            )
 
         expression = self.parse_expression()
 
         self.expect(TokenType.SEMICOLON)
 
-        return ExprStmt(expression)
+        return ExprStmt(
+            expression,
+            line=expression.line,
+            column=expression.column,
+        )
+
+    def parse_nested_expression(self, parser_method):
+        if self.expression_depth >= MAX_EXPRESSION_NESTING:
+            token = self.current()
+            raise ParserError(
+                "LIMIT_ERROR: expression nesting exceeds the 16-level limit "
+                f"at line {token.line}, column {token.column}"
+            )
+
+        self.expression_depth += 1
+        try:
+            return parser_method()
+        finally:
+            self.expression_depth -= 1
 
     # ----------------------------------
     # Expressions
@@ -382,7 +475,7 @@ class Parser:
                     f"line {token.line}, column {token.column}"
                 )
 
-            value = self.parse_assignment()
+            value = self.parse_nested_expression(self.parse_assignment)
 
             return AssignmentExpr(expression, value)
 
@@ -523,7 +616,7 @@ class Parser:
         )
 
         if operator is not None:
-            operand = self.parse_unary()
+            operand = self.parse_nested_expression(self.parse_unary)
 
             return UnaryExpr(
                 operator.lexeme,
@@ -578,7 +671,7 @@ class Parser:
             )
 
         if self.match(TokenType.LPAREN):
-            expression = self.parse_expression()
+            expression = self.parse_nested_expression(self.parse_expression)
             self.expect(TokenType.RPAREN)
             return expression
 
@@ -592,3 +685,62 @@ class Parser:
 
 def parse(tokens):
     return Parser(tokens).parse()
+
+def _track_source_spans(method):
+    """Attach an end-exclusive source span to AST nodes returned by a parser method."""
+    from functools import wraps
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        start_token = self.current()
+        result = method(self, *args, **kwargs)
+
+        if not isinstance(result, list) and hasattr(result, "start_offset"):
+            if self.position > 0:
+                end_token = self.tokens[self.position - 1]
+            else:
+                end_token = start_token
+
+            # The program's end is the EOF position.
+            if method.__name__ == "parse" and self.check(TokenType.EOF):
+                end_token = self.current()
+
+            result.line = start_token.line
+            result.column = start_token.column
+            result.start_offset = start_token.start_offset
+            result.end_offset = end_token.end_offset
+            result.end_line = end_token.end_line
+            result.end_column = end_token.end_column
+
+        return result
+
+    return wrapper
+
+
+# Track source spans for every AST-producing parser method.
+for _method_name in (
+    "parse",
+    "parse_function_declaration",
+    "parse_block",
+    "parse_statement",
+    "parse_variable_declaration",
+    "parse_if_statement",
+    "parse_while_statement",
+    "parse_for_statement",
+    "parse_return_statement",
+    "parse_expression_statement",
+    "parse_assignment",
+    "parse_logical_or",
+    "parse_logical_and",
+    "parse_equality",
+    "parse_relational",
+    "parse_additive",
+    "parse_multiplicative",
+    "parse_unary",
+    "parse_primary",
+):
+    setattr(
+        Parser,
+        _method_name,
+        _track_source_spans(getattr(Parser, _method_name)),
+    )

@@ -18,6 +18,7 @@ class SemanticAnalyzer:
         self.symbol_table = SymbolTable()
         self.current_function = None
         self.loop_depth = 0
+        self.function_declaration_offsets = {}
 
     @staticmethod
     def location(node):
@@ -46,6 +47,14 @@ class SemanticAnalyzer:
     # ==================================
 
     def analyze(self, program):
+
+        # Record source positions of all function declarations.
+        self.function_declaration_offsets = {}
+        for declaration in program.declarations:
+            if declaration.start_offset is not None:
+                self.function_declaration_offsets.setdefault(
+                    declaration.name, []
+                ).append(declaration.start_offset)
 
         # Pass 1: Register all function declarations.
         for declaration in program.declarations:
@@ -437,6 +446,20 @@ class SemanticAnalyzer:
             if symbol.kind != "function":
                 self.error(
                     f"'{expression.function_name}' is not a function",
+                    expression,
+                )
+
+            call_offset = expression.start_offset
+            prior_declarations = self.function_declaration_offsets.get(
+                expression.function_name, []
+            )
+
+            if call_offset is None or not any(
+                offset < call_offset for offset in prior_declarations
+            ):
+                self.error(
+                    f"Function '{expression.function_name}' must be "
+                    "declared before use",
                     expression,
                 )
 
