@@ -6,17 +6,38 @@ from lexer import tokenize, LexerError
 from parser import parse, ParserError
 from semantic import analyze, SemanticError
 from ir_generator import generate_ir
+from codegen import (
+    BackendError,
+    write_backend_ir,
+    compile_to_assembly,
+)
+
 
 def create_argument_parser():
     parser = argparse.ArgumentParser(
-        prog="cminor",
-        description="C Minor Compiler - Frontend",
+        prog="cminorcc",
+        description="C Minor Compiler",
     )
 
     parser.add_argument(
         "source",
         type=Path,
+        nargs="?",
         help="Path to the C Minor source file",
+    )
+
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="Output file path",
+    )
+
+    parser.add_argument(
+        "--backend",
+        choices=["llvm"],
+        default="llvm",
+        help="Select the code generation backend",
     )
 
     parser.add_argument(
@@ -34,8 +55,21 @@ def create_argument_parser():
     parser.add_argument(
         "--dump-ir",
         action="store_true",
-        help="Display the generated intermediate representation",
+        help="Display the student intermediate representation",
     )
+
+    parser.add_argument(
+        "--emit-backend-ir",
+        action="store_true",
+        help="Generate textual LLVM IR",
+    )
+
+    parser.add_argument(
+        "--capabilities",
+        action="store_true",
+        help="Display compiler capabilities",
+    )
+
     return parser
 
 
@@ -51,17 +85,32 @@ def compile_frontend(source_path):
     # Stage 3: Semantic Analysis
     symbol_table = analyze(ast)
 
-    return symbol_table
+    return ast, symbol_table
+
+
+def display_capabilities(backend):
+    print("C Minor Compiler Capabilities")
+    print("--------------------------------")
+    print(f"Selected backend: {backend}")
+    print("Supported backends: llvm")
+    print("Backend intermediate representation: LLVM IR (.ll)")
+    print("Assembly output: x86_64 Linux (.s)")
+    print("LLVM backend tool: llc")
+    print("Runtime library: None")
+    print("Source extensions: .cm, .c")
 
 
 def main():
     argument_parser = create_argument_parser()
     args = argument_parser.parse_args()
 
-    if not args.check and not args.dump_symbols and not args.dump_ir:
+    if args.capabilities:
+        display_capabilities(args.backend)
+        return 0
+
+    if args.source is None:
         argument_parser.error(
-            "Specify at least one action: "
-            "--check, --dump-symbols or --dump-ir"
+            "a source file is required unless --capabilities is used"
         )
 
     if not args.source.is_file():
@@ -71,11 +120,17 @@ def main():
         )
         return 1
 
+    if args.source.suffix.lower() not in {".cm", ".c"}:
+        print(
+            "error: source file must have a .cm or .c extension",
+            file=sys.stderr,
+        )
+        return 1
+
     try:
-        symbol_table = compile_frontend(args.source)
+        ast, symbol_table = compile_frontend(args.source)
+
         if args.dump_ir:
-            source = args.source.read_text(encoding="utf-8")
-            ast = parse(tokenize(source))
             ir_module = generate_ir(ast)
             print(ir_module.format())
 
@@ -88,10 +143,28 @@ def main():
         if args.dump_symbols:
             print(symbol_table.dump())
 
+        if args.emit_backend_ir:
+            output_path = args.output or args.source.with_suffix(".ll")
+
+            write_backend_ir(ast, output_path)
+
+            print(f"LLVM IR generated: {output_path}")
+
+        elif not (args.check or args.dump_symbols or args.dump_ir):
+            output_path = args.output or args.source.with_suffix(".s")
+
+            compile_to_assembly(ast, output_path)
+
+            print(f"Compilation successful: {output_path}")
+
         return 0
 
     except (LexerError, ParserError, SemanticError) as error:
         print(f"Compilation failed: {error}", file=sys.stderr)
+        return 1
+
+    except BackendError as error:
+        print(f"Backend compilation failed: {error}", file=sys.stderr)
         return 1
 
     except (OSError, UnicodeError) as error:
