@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "c-minor-compiler"
+version = "0.1.0"
+description = "A C Minor compiler with an LLVM backend"
+requires-python = ">=3.10"
+
+[project.scripts]
+cminorcc = "main:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = [
+    "ast_nodes",
+    "codegen",
+    "ir",
+    "ir_generator",
+    "lexer",
+    "llvm_generator",
+    "main",
+    "parser",
+    "semantic",
+    "symbol_table",
+    "tokens"
+]
