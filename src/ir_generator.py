@@ -154,6 +154,20 @@ class IRGenerator:
 
         self.generate_statement(declaration.body)
 
+        # Automatically terminate a void function when its body
+        # reaches the end without an explicit return statement.
+        if (
+            self.current_block is not None
+            and self.current_block.terminator is None
+        ):
+            if declaration.return_type == "void":
+                self.terminate("ret")
+            else:
+                raise IRGenerationError(
+                    f"Function '{declaration.name}' "
+                    "ended without a return terminator"
+                )
+
         self.module.add_function(function)
 
     def generate_condition(self, expression, true_block, false_block):
