@@ -1,4 +1,8 @@
 import argparse
+import importlib.metadata
+import platform
+import shutil
+import subprocess
 import sys
 from dataclasses import fields, is_dataclass
 from pathlib import Path
@@ -11,6 +15,7 @@ from codegen import (
     BackendError,
     write_backend_ir,
     compile_to_assembly,
+    resolve_llc,
 )
 
 
@@ -81,6 +86,12 @@ def create_argument_parser():
         "--capabilities",
         action="store_true",
         help="Display compiler capabilities",
+    )
+
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {get_compiler_version()}",
     )
 
     return parser
@@ -162,16 +173,85 @@ def compile_frontend(source_path):
     return ast, symbol_table, tokens
 
 
+def get_compiler_version():
+    """Return the installed compiler package version."""
+    try:
+        return importlib.metadata.version("c-minor-compiler")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.1.0"
+
+
+def get_tool_version(command, arguments):
+    """Safely retrieve a tool version."""
+    try:
+        result = subprocess.run(
+            [command, *arguments],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if result.returncode == 0:
+            output = result.stdout.strip() or result.stderr.strip()
+            if not output:
+                return "Version unavailable"
+
+            lines = output.splitlines()
+            for line in lines:
+                if "LLVM version" in line:
+                    return line.strip()
+            return lines[0].strip()
+        return "Version unavailable"
+    except (OSError, subprocess.TimeoutExpired):
+        return "Not available"
+
+
 def display_capabilities(backend):
     print("C Minor Compiler Capabilities")
     print("--------------------------------")
+    print(f"Compiler version: {get_compiler_version()}")
+    print("C Minor language specification: SRS 1.0")
+    print(f"Python version: {platform.python_version()}")
     print(f"Selected backend: {backend}")
     print("Supported backends: llvm")
     print("Backend intermediate representation: LLVM IR (.ll)")
+    print("Target triple: x86_64-pc-linux-gnu")
+    print("Target architecture: x86-64")
+    print("Target operating system: Linux")
+    print("Calling convention / ABI: System V AMD64")
     print("Assembly output: x86_64 Linux (.s)")
-    print("LLVM backend tool: llc")
+    print("Object format: ELF")
+    print("Native assembler/linker: GNU toolchain via GCC")
+
+    try:
+        llc_path = resolve_llc()
+        llc_version = get_tool_version(llc_path, ["--version"])
+    except BackendError:
+        llc_version = "Not available"
+
+    gcc_path = shutil.which("gcc")
+    gcc_version = (
+        get_tool_version(gcc_path, ["--version"])
+        if gcc_path else "Not available"
+    )
+
+    print(f"LLVM llc version: {llc_version}")
+    print(f"GCC version: {gcc_version}")
     print("Runtime library: None")
-    print("Source extensions: .cm, .c")
+    print("Accepted source extensions: .cm, .c")
+    print("Accepted source form: C Minor language subset")
+    print("C preprocessing: Disabled")
+    print("Optional language extensions: None")
+
+    print("Resource limits (SRS NFR-002):")
+    print("  Source size: 32 KiB (enforcement not verified)")
+    print("  Token count: 4000 (enforcement not verified)")
+    print("  Block nesting: 16 levels (enforcement not verified)")
+    print("  Expression nesting: 16 levels (enforcement not verified)")
+    print("  User-defined functions: 32 (enforcement not verified)")
+    print("  Parameters per function: 6 (enforced)")
+    print("  Local declarations per block: 64 (enforcement not verified)")
+    print("  Source line length: 2048 characters (enforcement not verified)")
 
 
 def main():

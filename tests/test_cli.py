@@ -12,6 +12,18 @@ MAIN = ROOT / "src" / "main.py"
 
 class TestCLI(unittest.TestCase):
 
+    def run_cli_without_source(self, *arguments):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(ROOT / "src")
+
+        return subprocess.run(
+            [sys.executable, str(MAIN), *arguments],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            env=env,
+        )
+
     def run_cli(self, source, *arguments):
         with tempfile.NamedTemporaryFile(
             mode="w",
@@ -128,6 +140,34 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("TOKEN LIST", result.stdout)
         self.assertIn("ABSTRACT SYNTAX TREE", result.stdout)
+
+
+    def test_version_option(self):
+        result = self.run_cli_without_source("--version")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "cminorcc 0.1.0")
+        self.assertEqual(result.stderr, "")
+
+    def test_capabilities_option(self):
+        result = self.run_cli_without_source("--capabilities")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Compiler version: 0.1.0", result.stdout)
+        self.assertIn("C Minor language specification: SRS 1.0", result.stdout)
+        self.assertIn("Python version:", result.stdout)
+        self.assertIn("Supported backends: llvm", result.stdout)
+        self.assertIn("Target triple: x86_64-pc-linux-gnu", result.stdout)
+        self.assertIn("System V AMD64", result.stdout)
+        self.assertRegex(
+            result.stdout,
+            r"LLVM llc version: LLVM version \d+\.\d+\.\d+",
+        )
+        self.assertIn("GCC version:", result.stdout)
+        self.assertIn("C preprocessing: Disabled", result.stdout)
+        self.assertIn("Optional language extensions: None", result.stdout)
+        self.assertIn("Parameters per function: 6 (enforced)", result.stdout)
+        self.assertIn("Source size: 32 KiB (enforcement not verified)", result.stdout)
 
 
 if __name__ == "__main__":
