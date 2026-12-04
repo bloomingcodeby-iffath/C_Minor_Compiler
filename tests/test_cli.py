@@ -92,5 +92,43 @@ class TestCLI(unittest.TestCase):
         self.assertIn("Compilation failed:", result.stderr)
 
 
+    def test_dump_tokens(self):
+        result = self.run_cli(
+            "int main(void) { return 10; }",
+            "--dump-tokens",
+        )
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("TOKEN LIST", result.stdout)
+        self.assertIn("Token(INT, 'int'", result.stdout)
+        self.assertIn("Token(IDENTIFIER, 'main'", result.stdout)
+        self.assertIn("Token(EOF", result.stdout)
+
+    def test_dump_ast(self):
+        result = self.run_cli(
+            "int main(void) { return 10; }",
+            "--dump-ast",
+        )
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("ABSTRACT SYNTAX TREE", result.stdout)
+        self.assertIn("Program", result.stdout)
+        self.assertIn("FunctionDecl: int main", result.stdout)
+        self.assertIn("Block", result.stdout)
+        self.assertIn("ReturnStmt", result.stdout)
+        self.assertIn("IntegerLiteral: 10", result.stdout)
+
+    def test_dump_tokens_and_ast_together(self):
+        result = self.run_cli(
+            "int main(void) { return 10; }",
+            "--dump-tokens",
+            "--dump-ast",
+        )
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("TOKEN LIST", result.stdout)
+        self.assertIn("ABSTRACT SYNTAX TREE", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

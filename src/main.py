@@ -1,5 +1,6 @@
 import argparse
 import sys
+from dataclasses import fields, is_dataclass
 from pathlib import Path
 
 from lexer import tokenize, LexerError
@@ -47,6 +48,18 @@ def create_argument_parser():
     )
 
     parser.add_argument(
+        "--dump-tokens",
+        action="store_true",
+        help="Display the lexer token list",
+    )
+
+    parser.add_argument(
+        "--dump-ast",
+        action="store_true",
+        help="Display the abstract syntax tree",
+    )
+
+    parser.add_argument(
         "--dump-symbols",
         action="store_true",
         help="Display the semantic symbol table",
@@ -73,6 +86,67 @@ def create_argument_parser():
     return parser
 
 
+def format_ast(program):
+    """Return a readable tree representation of an AST."""
+    lines = []
+
+    ignored_fields = {
+        "line",
+        "column",
+        "inferred_type",
+        "is_lvalue",
+        "resolved_symbol",
+    }
+
+    def describe(node):
+        name = type(node).__name__
+
+        if name == "FunctionDecl":
+            return f"{name}: {node.return_type} {node.name}"
+        if name == "Parameter":
+            return f"{name}: {node.type_name} {node.name}"
+        if name == "VarDecl":
+            return f"{name}: {node.type_name} {node.name}"
+        if name == "IntegerLiteral":
+            return f"{name}: {node.value}"
+        if name == "Variable":
+            return f"{name}: {node.name}"
+        if name == "BinaryExpr":
+            return f"{name}: {node.operator}"
+        if name == "UnaryExpr":
+            return f"{name}: {node.operator}"
+        if name == "CallExpr":
+            return f"{name}: {node.function_name}"
+
+        return name
+
+    def visit(value, depth=0):
+        if value is None:
+            return
+
+        prefix = "  " * depth
+
+        if isinstance(value, list):
+            for item in value:
+                visit(item, depth)
+            return
+
+        if is_dataclass(value):
+            lines.append(prefix + describe(value))
+
+            for field in fields(value):
+                if field.name in ignored_fields:
+                    continue
+
+                child = getattr(value, field.name)
+
+                if child is not None:
+                    visit(child, depth + 1)
+
+    visit(program)
+    return "\n".join(lines)
+
+
 def compile_frontend(source_path):
     source = source_path.read_text(encoding="utf-8")
 
@@ -85,7 +159,7 @@ def compile_frontend(source_path):
     # Stage 3: Semantic Analysis
     symbol_table = analyze(ast)
 
-    return ast, symbol_table
+    return ast, symbol_table, tokens
 
 
 def display_capabilities(backend):
@@ -128,7 +202,16 @@ def main():
         return 1
 
     try:
-        ast, symbol_table = compile_frontend(args.source)
+        ast, symbol_table, tokens = compile_frontend(args.source)
+
+        if args.dump_tokens:
+            print("TOKEN LIST")
+            for token in tokens:
+                print(token)
+
+        if args.dump_ast:
+            print("ABSTRACT SYNTAX TREE")
+            print(format_ast(ast))
 
         if args.dump_ir:
             ir_module = generate_ir(ast)
@@ -145,16 +228,18 @@ def main():
 
         if args.emit_backend_ir:
             output_path = args.output or args.source.with_suffix(".ll")
-
             write_backend_ir(ast, output_path)
-
             print(f"LLVM IR generated: {output_path}")
 
-        elif not (args.check or args.dump_symbols or args.dump_ir):
+        elif not (
+            args.check
+            or args.dump_tokens
+            or args.dump_ast
+            or args.dump_symbols
+            or args.dump_ir
+        ):
             output_path = args.output or args.source.with_suffix(".s")
-
             compile_to_assembly(ast, output_path)
-
             print(f"Compilation successful: {output_path}")
 
         return 0
